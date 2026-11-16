@@ -614,8 +614,10 @@ def history_dir(config):
     return path
 
 
-def snapshot_panel(backend, config, tool, args, touched=None):
-    panel = backend.get_globals(raw=True)
+def snapshot_panel(backend, config, tool, args, touched=None, panel=None):
+    # Callers that already read the raw panel pass it in, so a write costs one read.
+    if panel is None:
+        panel = backend.get_globals(raw=True)
     folder = history_dir(config)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     name = stamp + "-" + tool + "-" + os.urandom(3).hex() + ".json"
@@ -695,6 +697,42 @@ def load_limits(config):
     return {"doc": doc, "limits": limits}
 
 
+def max_total_shots_of_doc(doc):
+    """run_limits.maxTotalShots from a hard limits document, or None."""
+    run_limits = (doc or {}).get("run_limits") or {}
+    if not isinstance(run_limits, dict):
+        return None
+    value = run_limits.get("maxTotalShots")
+    if value is None:
+        value = run_limits.get("max_total_shots")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def max_total_shots_of(config):
+    """Shot limit for reporting; never raises, so status and set stay read-only-safe."""
+    try:
+        loaded = load_limits(config)
+    except BridgeError:
+        return None
+    return max_total_shots_of_doc((loaded or {}).get("doc"))
+
+
+def finding_text(item):
+    """One readable clause per finding: this message is what a caller actually sees."""
+    kind = item.get("kind")
+    if kind == "over_max_total_shots":
+        return "n_shots %s > maxTotalShots %s" % (item.get("expected"), item.get("max"))
+    if kind in ("over_max", "over_max_scan"):
+        value = item.get("value") if kind == "over_max" else item.get("max_in_scan")
+        return "%s %s > max %s" % (item.get("key"), value, item.get("max"))
+    if kind in ("under_min", "under_min_scan"):
+        value = item.get("value") if kind == "under_min" else item.get("min_in_scan")
+        return "%s %s < min %s" % (item.get("key"), value, item.get("min"))
+    return str(kind)
+
+
 def check_limits(config, set_values, scan_values, expected_n_shots):
     loaded = load_limits(config)
     if loaded is None:
@@ -727,15 +765,13 @@ def check_limits(config, set_values, scan_values, expected_n_shots):
             findings.append({"kind": "under_min_scan", "key": key, "min_in_scan": float(arr.min()), "min": minimum})
         if maximum is not None and float(arr.max()) > maximum:
             findings.append({"kind": "over_max_scan", "key": key, "max_in_scan": float(arr.max()), "max": maximum})
-    doc = loaded["doc"]
-    max_shots = None
-    run_limits = doc.get("run_limits") or {}
-    if isinstance(run_limits, dict):
-        max_shots = run_limits.get("maxTotalShots") or run_limits.get("max_total_shots")
-    if isinstance(max_shots, int) and expected_n_shots is not None and expected_n_shots > max_shots:
+    max_shots = max_total_shots_of_doc(loaded["doc"])
+    if max_shots is not None and expected_n_shots is not None and expected_n_shots > max_shots:
         findings.append({"kind": "over_max_total_shots", "expected": expected_n_shots, "max": max_shots})
     if findings:
-        raise BridgeError("HARD_LIMIT_EXCEEDED", "hard limit exceeded", {"findings": findings})
+        raise BridgeError("HARD_LIMIT_EXCEEDED",
+                          "hard limit exceeded: " + ", ".join(finding_text(item) for item in findings),
+                          {"findings": findings})
     return {"checked": True, "findings": []}
 
 
@@ -1003,6 +1039,7 @@ def cmd_status(config, args):
         "error_in_globals": backend.error_in_globals(),
         "run_shots": backend.run_shots(),
         "shuffle": backend.shuffle() if hasattr(backend, "shuffle") else None,
+        "max_total_shots": max_total_shots_of(config),
         "panel_history": panel_history_info(config),
     }
     if raw:
@@ -1036,7 +1073,8 @@ def cmd_set(config, args):
         values = values_to_raw(values)
         raw = True
     check_limits(config, dict((k, v) for k, v in values.items() if not raw), dict((k, v) for k, v in values.items()) if raw else {}, None)
-    snap = snapshot_panel(backend, config, "set", {"keys": sorted(values.keys()), "raw": raw, "note": args.get("note")}, touched=values.keys())
+    before_raw = backend.get_globals(raw=True)
+    snap = snapshot_panel(backend, config, "set", {"keys": sorted(values.keys()), "raw": raw, "note": args.get("note")}, touched=values.keys(), panel=before_raw)
     try:
         written = backend.set_globals(values, raw=raw)
     except Exception as exc:
@@ -1054,6 +1092,20 @@ def cmd_set(config, args):
     readback = backend.get_globals(raw=False)
     raw_readback = backend.get_globals(raw=True)
     missing = [k for k in values if k not in readback]
+    # A key whose text did not change is reported but still written: an idempotent write
+    # is how a panel gets documented, and skipping it would change the tool's meaning.
+    unchanged = sorted(
+        str(key) for key in values
+        if isinstance(before_raw.get(key), str) and isinstance(raw_readback.get(key), str)
+        and before_raw.get(key).strip() == raw_readback.get(key).strip()
+    )
+    # Axes that survive the write, and the ones this batch never touched: a leftover axis
+    # is what turned n_shots into 1026 while the tool reported "wrote 21 keys".
+    panel_axes = {}
+    for key, value in readback.items():
+        size = axis_length(value)
+        if size is not None and size > 1:
+            panel_axes[str(key)] = size
     out = {
         # Report what was asked for even if a backend returns something else (runmanager's
         # RPC returns nothing); the readback below carries the truth from the panel.
@@ -1061,6 +1113,10 @@ def cmd_set(config, args):
         "readback": dict((k, jsonable(readback.get(k))) for k in values),
         "raw_readback": dict((k, jsonable(raw_readback.get(k))) for k in values),
         "missing": missing,
+        "unchanged": unchanged,
+        "axes": panel_axes,
+        "unaffected_axes": dict((k, v) for k, v in panel_axes.items() if k not in values),
+        "max_total_shots": max_total_shots_of(config),
         "n_shots": backend.n_shots(),
         "error_in_globals": backend.error_in_globals(),
         "snapshot": snap,
@@ -1077,6 +1133,9 @@ def cmd_engage(config, args):
     if run_shots is False:
         raise BridgeError("RUN_SHOTS_OFF", "the runmanager 'Run shot(s)' checkbox is off; engage would only compile and never execute")
     n_shots = backend.n_shots()
+    # Hard gate, not a warning: the shot count is only knowable here (a write is how a
+    # leftover axis gets cleared), so engage is the place that must refuse.
+    check_limits(config, {}, {}, n_shots)
     result = backend.engage()
     run_folder = None
     if isinstance(result, dict):

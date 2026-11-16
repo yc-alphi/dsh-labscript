@@ -79,6 +79,62 @@ def test_mock_status_and_set():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_set_reports_unchanged_axes_and_a_leftover_axis():
+    tmp = tempfile.mkdtemp(prefix="dsh-labscript-setecho-")
+    try:
+        cfg = make_config(tmp)
+        # A leftover scan axis the operator never cleared: it multiplies n_shots silently.
+        bridge.cmd_set(cfg, {"values": {"duration_transfer_us": "np.arange(3)"}, "raw": True})
+        first = bridge.cmd_set(cfg, {"values": {"amplitude": 0.7}, "reps": 2})
+        assert first["unchanged"] == [], first["unchanged"]
+        assert first["axes"] == {"dummy_iterator": 2, "duration_transfer_us": 3}, first["axes"]
+        assert first["unaffected_axes"] == {"duration_transfer_us": 3}, first["unaffected_axes"]
+        assert first["n_shots"] == 6, first["n_shots"]
+        again = bridge.cmd_set(cfg, {"values": {"amplitude": 0.7}, "reps": 2})
+        assert again["unchanged"] == ["amplitude", "dummy_iterator"], again["unchanged"]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_set_reports_over_max_total_shots_without_refusing():
+    tmp = tempfile.mkdtemp(prefix="dsh-labscript-shots-")
+    try:
+        cfg = make_config(tmp)
+        limits_path = os.path.join(tmp, "limits.json")
+        with open(limits_path, "w", encoding="utf-8") as handle:
+            json.dump({"run_limits": {"maxTotalShots": 4}}, handle)
+        cfg["hardLimitsFile"] = limits_path
+        bridge.cmd_set(cfg, {"values": {"duration_scan_us": "np.arange(3)"}, "raw": True})
+        # 3 points x 2 reps = 6 > 4, but the write is how the panel gets fixed: report, do not refuse.
+        out = bridge.cmd_set(cfg, {"reps": 2})
+        assert out["n_shots"] == 6, out["n_shots"]
+        assert out["max_total_shots"] == 4, out["max_total_shots"]
+        assert bridge.cmd_status(cfg, {})["max_total_shots"] == 4
+        assert bridge.cmd_status(cfg, {})["n_shots"] == 6
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_engage_refuses_over_max_total_shots():
+    tmp = tempfile.mkdtemp(prefix="dsh-labscript-engage-shots-")
+    try:
+        cfg = make_config(tmp)
+        limits_path = os.path.join(tmp, "limits.json")
+        with open(limits_path, "w", encoding="utf-8") as handle:
+            json.dump({"run_limits": {"maxTotalShots": 4}}, handle)
+        cfg["hardLimitsFile"] = limits_path
+        bridge.cmd_set(cfg, {"values": {"duration_scan_us": "np.arange(3)"}, "reps": 2})
+        try:
+            bridge.cmd_engage(cfg, {})
+        except bridge.BridgeError as exc:
+            assert exc.code == "HARD_LIMIT_EXCEEDED", exc.message
+            assert "n_shots 6 > maxTotalShots 4" in exc.message, exc.message
+        else:
+            raise AssertionError("expected engage to refuse 6 shots against maxTotalShots 4")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_protocol_end_to_end():
     tmp = tempfile.mkdtemp(prefix="dsh-labscript-protocol-")
     try:

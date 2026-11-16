@@ -101,6 +101,26 @@ test('labs_abort stops an active labs_wait', async () => {
   assert.equal(killed, true)
 })
 
+test('a corrupt config file fails loudly instead of silently using the simulator', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-labscript-corrupt-'))
+  const file = path.join(home, 'labscript.config.json')
+  fs.writeFileSync(file, '{ "backend": "labscript", ')
+  const plugin = makePlugin({ dshHome: home })
+  await assert.rejects(
+    plugin.tools.get('labs_status').execute({}, { agent: {}, callId: 'c1' }),
+    (error) => error.code === 'BAD_CONFIG' && /config file is unusable/.test(error.message),
+  )
+  // The settings page reads this getter: it has to keep loading so the file can be repaired.
+  assert.equal(plugin.runtime.config.backend, 'mock-labscript')
+  const doctor = await plugin.runtime.doctor()
+  const row = doctor.checks.find((check) => check.name === 'config-file')
+  assert.ok(row && row.status === 'fail', JSON.stringify(doctor.checks))
+  // A failed read is never cached: fixing the file repairs the very next call.
+  fs.writeFileSync(file, JSON.stringify({ backend: 'labscript', python: process.execPath }))
+  const ok = await plugin.tools.get('labs_status').execute({}, { agent: {}, callId: 'c2' })
+  assert.equal(ok.n_shots, 2)
+})
+
 test('labs_wait returns an aborted result when abort cancelled it', async () => {
   const plugin = makePlugin()
   plugin.runtime.runBridge = async () => { throw new LabError('ABORTED', 'wait cancelled by labs_abort') }

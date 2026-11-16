@@ -9,7 +9,7 @@ files. It does not require any custom BLACS/lyse patch. Everything lab-specific
 
 ## Status
 
-v0.3.4. The mock-labscript backend, the protocol/postprocess flow and the
+v0.3.5. The mock-labscript backend, the protocol/postprocess flow and the
 snapshot/diagnosis behaviour are covered by node and python tests. A client
 configuration page (Plugins page) and a read-only `labs_doctor` are included. The real
 labscript backend is implemented against the stock runmanager remote API but has
@@ -41,8 +41,8 @@ config). Run `labs_doctor` first if anything looks misconfigured.
 |---|---|
 | labs_doctor | Read-only configuration diagnostic: python, numpy/h5py, labscript/runmanager, paths, approval, versions. |
 | labs_status | Read the panel: labscript, globals, n_shots, error_in_globals, run_shots, shuffle, pending run progress, snapshot directory |
-| labs_set | Write panel globals (or raw expressions, or the repetition counter). Snapshots the panel first. Does not run. |
-| labs_engage | Submit the current panel as one sequence (shot files to BLACS); returns immediately with n_shots_at_submit and expected_n_shots |
+| labs_set | Write panel globals (or raw expressions, or the repetition counter). Snapshots the panel first, then reports unchanged keys, the axes left in place and any axis it did not touch. Does not run. |
+| labs_engage | Submit the current panel as one sequence (shot files to BLACS); returns immediately with n_shots_at_submit and expected_n_shots. Refuses over run_limits.maxTotalShots |
 | labs_wait | Wait (blocking, with timeout) for the pending run; finalizes a pending protocol: postprocess, finish write-back, restore |
 | labs_abort | Abort the current submission |
 | labs_data | Read the run folder HDF5: first-shot globals, executed vs shot-file count, the real expansion structure (outer/zip axes) and, with scan, a per-shot table |
@@ -145,8 +145,8 @@ is not a physics simulation.
 ## Development
 
     npm install              # only runtime dependency: yaml
-    npm test                 # node --test, 51 tests (fake bridge, no python needed)
-    python python/tests/run_tests.py   # 41 tests (needs numpy + h5py)
+    npm test                 # node --test, 55 tests (fake bridge, no python needed)
+    python python/tests/run_tests.py   # 44 tests (needs numpy + h5py)
     LABSCRIPT_PYTHON=/path/to/python3 node scripts/demo.mjs   # end-to-end mock demo
 
 A fresh clone must run `npm install` before `npm test`; the CI workflow does this.

@@ -12,6 +12,12 @@ try {
   process.exit(0)
 }
 
+// Knobs for tests that need a different panel: the shot budget lives in the hard limits
+// file, which the bridge reports on status/set and enforces on engage.
+const shotLimit = process.env.FAKE_MAX_TOTAL_SHOTS ? Number(process.env.FAKE_MAX_TOTAL_SHOTS) : undefined
+const nShots = process.env.FAKE_N_SHOTS ? Number(process.env.FAKE_N_SHOTS) : 2
+const setEcho = process.env.FAKE_SET_ECHO === '1'
+
 const MAPPED_RUNS = {
   '/tmp/runs/run_000001': '/mnt/lab/runs/run_000001',
   '/tmp/runs/run_000002': '/mnt/lab/runs/run_000002',
@@ -48,10 +54,17 @@ if (mode === 'hang') {
 
 function answer(cmd, args) {
   if (cmd === 'status') {
-    return { backend: 'mock-labscript', labscript: 'mock_sequence.py', shot_output_folder: '/tmp/runs', globals: { amplitude: 0.5 }, n_shots: 2, error_in_globals: false, run_shots: true, shuffle: false, panel_history: { dir: '/tmp/history', latest: null, count: 0 } }
+    return { backend: 'mock-labscript', labscript: 'mock_sequence.py', shot_output_folder: '/tmp/runs', globals: { amplitude: 0.5 }, n_shots: nShots, error_in_globals: false, run_shots: true, shuffle: false, max_total_shots: shotLimit, panel_history: { dir: '/tmp/history', latest: null, count: 0 } }
   }
   if (cmd === 'set') {
-    return { written: args.values || {}, readback: args.values || {}, missing: [], n_shots: 2, error_in_globals: false, snapshot: { name: 'snap-1.json', file: '/tmp/history/snap-1.json', dir: '/tmp/history' } }
+    const res = { written: args.values || {}, readback: args.values || {}, missing: [], n_shots: nShots, error_in_globals: false, snapshot: { name: 'snap-1.json', file: '/tmp/history/snap-1.json', dir: '/tmp/history' } }
+    if (shotLimit !== undefined) res.max_total_shots = shotLimit
+    if (setEcho) {
+      res.unchanged = ['amplitude']
+      res.axes = { dummy_iterator: 3, duration_Raman_pulse_1_us: 19 }
+      res.unaffected_axes = { duration_Raman_transfer_to_F2_us: 18 }
+    }
+    return res
   }
   if (cmd === 'engage') {
     return { accepted: true, run_folder: '/tmp/runs/run_000001', mapped_run_folder: '/mnt/lab/runs/run_000001', n_shots_at_submit: 2, expected_n_shots: 2, labscript: 'mock_sequence.py', submitted_at: submittedAt() }

@@ -11,8 +11,8 @@ hard limits 全部通过配置接入。
 |---|---|
 | labs_doctor | 只读诊断：python、numpy/h5py、labscript/runmanager、路径、审批、版本 |
 | labs_status | 读面板：labscript、globals、n_shots、error_in_globals、run_shots、pending 进度 |
-| labs_set | 写面板（标量 / raw 表达式 / reps 可一次混用），写前全量快照；不运行 |
-| labs_engage | 提交当前面板，立即返回 n_shots_at_submit 与 expected_n_shots |
+| labs_set | 写面板（标量 / raw 表达式 / reps 可一次混用），写前全量快照；写后报等值键、残留轴和本次没碰到的轴；不运行 |
+| labs_engage | 提交当前面板，立即返回 n_shots_at_submit 与 expected_n_shots；n_shots 超过 run_limits.maxTotalShots 时拒绝 |
 | labs_wait | 等待 pending run（可超时）；若是协议则收尾：postprocess → finish 写回 → restore |
 | labs_abort | 中止当前提交（不排队，不会被 labs_wait 堵住） |
 | labs_data | 读 run 目录 HDF5：首发 globals、executed/h5 计数、真实扩展结构（outer/zip 轴）、按扫描轴的逐发表格 |

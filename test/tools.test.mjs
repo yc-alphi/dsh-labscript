@@ -13,6 +13,7 @@ const fixture = path.join(here, 'fixtures', 'fake-bridge.mjs')
 function makePlugin(configOverrides, approvalOutcome) {
   const tools = new Map()
   const skills = []
+  const approvals = []
   const ctx = {
     tools: { register(tool) { tools.set(tool.name, tool); return () => {} } },
     skills: { register(skill) { skills.push(skill); return () => {} } },
@@ -20,7 +21,10 @@ function makePlugin(configOverrides, approvalOutcome) {
     get(name) {
       if (name !== 'approval') return undefined
       return {
-        async request() { return approvalOutcome || 'allowed-once' },
+        async request(request) {
+          approvals.push(request)
+          return approvalOutcome || 'allowed-once'
+        },
       }
     },
   }
@@ -41,7 +45,7 @@ function makePlugin(configOverrides, approvalOutcome) {
     engage: { timeoutS: 5 },
   }, configOverrides || {})
   apply(ctx, config)
-  return { tools, skills, ctx, dir }
+  return { tools, skills, ctx, dir, approvals }
 }
 
 const exec = { agent: {}, callId: 'call-1', signal: undefined }
@@ -329,6 +333,49 @@ test('labs_data renders the executed count and the real expansion structure', as
   const text = plugin.tools.get('labs_data').output.render({}, data)[0].text
   assert.match(text, /h5: 2, executed: 1/)
   assert.match(text, /axes: dummy_iterator\(outer, 3\) x \[freq, duration\]\(zip, 50\) = 150/)
+})
+
+test('labs_set names the axes and the axis it never touched', async () => {
+  process.env.FAKE_SET_ECHO = '1'
+  process.env.FAKE_N_SHOTS = '1026'
+  process.env.FAKE_MAX_TOTAL_SHOTS = '400'
+  try {
+    const plugin = makePlugin()
+    const tool = plugin.tools.get('labs_set')
+    const value = await tool.execute({ values: { amplitude: 0.7 }, note: 'scan' }, exec)
+    const text = tool.output.render({ values: { amplitude: 0.7 } }, value)[0].text
+    assert.match(text, /wrote 1 keys \(1 unchanged\), n_shots now 1026/)
+    assert.match(text, /axes: dummy_iterator=3 x duration_Raman_pulse_1_us=19/)
+    assert.match(text, /not in this write but still an axis: duration_Raman_transfer_to_F2_us=18/)
+    assert.match(text, /n_shots 1026 > run_limits.maxTotalShots 400 -- engage will refuse/)
+  } finally {
+    delete process.env.FAKE_SET_ECHO
+    delete process.env.FAKE_N_SHOTS
+    delete process.env.FAKE_MAX_TOTAL_SHOTS
+  }
+})
+
+test('labs_engage refuses an over-budget panel before asking for approval', async () => {
+  process.env.FAKE_N_SHOTS = '5'
+  process.env.FAKE_MAX_TOTAL_SHOTS = '3'
+  try {
+    const plugin = makePlugin({ backend: 'labscript' })
+    await assert.rejects(
+      plugin.tools.get('labs_engage').execute({ note: 'too many' }, exec),
+      (error) => error.code === 'HARD_LIMIT_EXCEEDED' && /n_shots 5 > maxTotalShots 3/.test(error.message),
+    )
+    assert.equal(plugin.approvals.length, 0, 'no approval popup for a run that cannot start')
+  } finally {
+    delete process.env.FAKE_N_SHOTS
+    delete process.env.FAKE_MAX_TOTAL_SHOTS
+  }
+})
+
+test('the engage approval reason carries the note', async () => {
+  const plugin = makePlugin({ backend: 'labscript' })
+  await plugin.tools.get('labs_engage').execute({ note: 'Raman pi calibration' }, exec)
+  assert.equal(plugin.approvals.length, 1)
+  assert.match(plugin.approvals[0].reason, /purpose: Raman pi calibration/)
 })
 
 test('labs_protocol show prints the postprocess and finish plan', async () => {

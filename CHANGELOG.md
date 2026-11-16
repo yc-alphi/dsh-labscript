@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.5
+
+Field audit 2026-11-16 (labscript 3.3.1, labscript_utils 3.3.1, runmanager 3.2.1,
+Python 3.10.13, h5py 3.11.0). Two upstream reports were split off: labscript-utils'
+`h5_lock` raising KeyError instead of ImportError, and DSH's auto-review denial being
+reported to the model as "the user rejected the tool".
+
+- labs_set now reports what the write did to the shot count: `wrote 18 keys (3 unchanged),
+  n_shots 57`, the axes that survive the write, and the axis keys the batch never touched.
+  A leftover scan axis (3 x 19 x 18 = 1026) is how a 21-key write became 1026 shots while
+  the tool said "wrote 21 keys". `unchanged` is annotated, never skipped: an idempotent
+  write is how a panel gets documented, and skipping it would change the tool's meaning.
+- labs_set reports `n_shots > run_limits.maxTotalShots` without refusing: the write is
+  how a panel gets repaired.
+- labs_engage enforces run_limits.maxTotalShots before backend.engage(), and the tool
+  layer refuses before the approval popup, so nobody is asked to approve a run that cannot
+  start. Previously labs_set passed expected_n_shots=None and labs_engage never checked,
+  so the limit was dead.
+- Hard-limit errors now name the limit: `hard limit exceeded: n_shots 1026 > maxTotalShots
+  400` instead of a bare `hard limit exceeded` (findings stay in detail).
+- labs_status returns max_total_shots and prints it next to n_shots when exceeded.
+- The engage approval reason carries the note (`| purpose: ...`).
+- A corrupt labscript.config.json now fails loudly: every tool refuses with "config file is
+  unusable: ..." and labs_doctor adds `[fail] config-file`. Falling back would silently
+  drop to the profile defaults (often the mock panel) while writes still report success.
+  A failed read is never cached, so fixing the file repairs the next call; the settings
+  page still loads, because otherwise the file could no longer be repaired from it.
+- Skill: enumerate leftover axes before writing, check n_shots == points x reps after,
+  a denied write is a scope problem, contradicting numbers go in the report, a corrupt
+  config is reported instead of retried.
+- Tests: 44 python + 55 node.
+
 ## 0.3.4
 
 Second round from the field. 0.3.3 stopped `labs_doctor` from importing labscript, but its
