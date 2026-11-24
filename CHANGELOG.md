@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.8
+
+- User-facing text no longer names a deployment-specific BLACS control plugin. Stopping a
+  queue that BLACS already holds is described as operator work in the BLACS GUI, true for
+  any stock labscript-suite install; 0.3.7 pointed at a lab-local plugin a generic package
+  must not depend on. Affects the skill, README, docs/README.zh.md, docs/ENGAGE.md and the
+  note returned by the internal abort command. The vendored analyzer's docstring also drops
+  lab-specific example paths.
+
 ## 0.3.7
 
 Field round from the Rb_Rydberg_Lab deployment (2026-11-18), where the plugin is driven
@@ -24,9 +33,9 @@ reporting.
 - **`labs_abort` removed from the tool list.** runmanager's abort only sets a sticky
   `compilation_aborted` flag that a close-following engage inherits, so "abort then engage"
   printed `Compilation aborted.` and built no shot files. Stopping an executed shot queue
-  belongs to the BLACS side (`dsh-labscript-ext labx_blacs pause/stop`); the bridge keeps
-  the `abort` command for scripts and internal use. Hints that offered `labs_abort` now
-  point at `labs_wait` with an explicit `run_folder`.
+  belongs to the operator in the BLACS GUI; the bridge keeps the `abort` command for
+  scripts and internal use. Hints that offered `labs_abort` now point at `labs_wait` with
+  an explicit `run_folder`.
 - **`labs_branch`: read-only branch reachability.** Vendors the lab's
   `tools/active_path.py` analyzer (three-valued evaluation; function bodies, loops and
   `exec` are MAYBE) and exposes it through a new `branch` bridge command. Panel mode uses

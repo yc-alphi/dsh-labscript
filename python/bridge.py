@@ -1318,8 +1318,7 @@ def cmd_abort(config, args):
     if backend_name == "labscript":
         note = ("internal command (no labs_abort tool): stops compiling/submitting further shots of the current "
                 "queue item. Shots that are already compiled and queued in BLACS, or currently running, are not "
-                "stopped; stopping executed shots belongs to the BLACS-side tools (dsh-labscript-ext). "
-                "Not a hardware interlock.")
+                "stopped; stopping them is done in the BLACS GUI. Not a hardware interlock.")
     else:
         note = "mock backend abort is a no-op."
     result = backend.abort()

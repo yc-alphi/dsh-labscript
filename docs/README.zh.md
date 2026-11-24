@@ -60,9 +60,8 @@ postprocess 是后处理：跑完后调用配置的 Python 函数（entry + pyth
 
 - 真机 engage / protocol run 会请求 DSH 审批（一次），面板写入不请求；
   插件不是硬件联锁。
-- 没有 labs_abort 工具：编译 abort 只作为 bridge 内部命令保留；要停已交给 BLACS 的枪，
-  用 dsh-labscript-ext 的 labx_blacs pause/stop。abort 只停编译/提交新的 shot，
-  已进 BLACS 队列或正在跑的 shot 不会被停。
+- 没有 labs_abort 工具：编译 abort 只作为 bridge 内部命令保留。abort 只停编译/提交新的
+  shot；已进 BLACS 队列或正在跑的 shot 不会被停，要停在 BLACS 界面上由操作员做。
 - 完成判定基于 HDF5 数量、大小稳定和最后一发可读。shot 的 h5 文件在编译阶段就写了出来，
   所以 labs_status 分别报 h5（文件数）和 executed（真正采到数据的枪数），完成要求最后一发
   有采集数据；BLACS paused 会报 compiled_not_executed 诊断。

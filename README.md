@@ -9,10 +9,10 @@ files. It does not require any custom BLACS/lyse patch. Everything lab-specific
 
 ## Status
 
-v0.3.7. The mock-labscript backend, the protocol/postprocess flow and the
+v0.3.8. The mock-labscript backend, the protocol/postprocess flow and the
 snapshot/diagnosis behaviour are covered by node and python tests. A client
 configuration page (Plugins page) and a read-only `labs_doctor` are included. The real
-labscript backend runs against the stock runmanager remote API; 0.3.6 and 0.3.7 come
+labscript backend runs against the stock runmanager remote API; 0.3.6 to 0.3.8 come
 from day-to-day use on laboratory hardware (verified engage, non-blocking pending, and
 the read-only branch check). Start real-machine work with a read-only status call, then
 a single-key write/restore, then a few shots.
@@ -203,9 +203,9 @@ and the field names are unchanged:
   stable file sizes, and a readable last shot); stock labscript has no
   run-state query.
 - Cancelling labs_wait only stops waiting: the run keeps going. The plugin exposes no
-  abort tool: stopping a shot queue is BLACS-side work (dsh-labscript-ext labx_blacs
-  pause/stop), and compilation abort remains an internal bridge command. A leftover
-  pending run never blocks the next engage.
+  abort tool: a queue that BLACS already holds is stopped by the operator in the BLACS
+  GUI, and compilation abort remains an internal bridge command. A leftover pending run
+  never blocks the next engage.
 - labs_wait reports a diagnosis (complete, no_shots, compile_stalled, compiling,
   compiled_not_executed, partial). no_shots and compile_stalled come back before the
   timeout when nothing new appeared for engage.noShotS seconds: runmanager probably

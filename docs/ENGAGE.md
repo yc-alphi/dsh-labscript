@@ -29,7 +29,7 @@ complete，或下一次 engage 时的 `resolvePending`。跨会话保留是有�
 （重启后还能 `labs_wait` 那个 run），正因为如此，**它绝不能变成闸门**。
 
 `labs_abort` 已从工具列表移除（0.3.7）：bridge 保留 `abort` 命令给内部/脚本使用，
-agent 侧不再有 abort。要停已经交给 BLACS 的枪，用 dsh-labscript-ext 的 `labx_blacs pause/stop`。
+agent 侧不再有 abort。插件只编译和提交；已经交给 BLACS 的枪由操作员在 BLACS 界面上停。
 
 ## 仍然读不到的东西
 

@@ -1,14 +1,14 @@
 r"""Which branches of a labscript sequence will actually run under a given panel?
 
-    & 'D:\anaconda3\envs\labscript_suite\python.exe' tools\active_path.py --script latest_seq.py --run 11-16/0007
-    & 'D:\anaconda3\envs\labscript_suite\python.exe' tools\active_path.py --run \\CONTROL\Experiments\2026\11\16\0007
-    & 'D:\anaconda3\envs\labscript_suite\python.exe' tools\active_path.py --run 0007 --json --no-timeline
+CLI (standalone, with the labscript-suite interpreter):
 
-库里：
+    python active_path.py --script latest_seq.py --run 2026/11/16/0007
+    python active_path.py --run 2026/11/16/0007 --json --no-timeline
 
-    import sys; sys.path.insert(0, r"D:\dsh-amo-assistant")
-    from tools.active_path import path
-    result = path(r"D:\dsh-amo-assistant\scratch\seq\latest_seq.py", globals_dict)
+From code (this is how the bridge uses it):
+
+    from active_path import path
+    result = path("/path/to/latest_seq.py", globals_dict)
 
 一个 166 KB 的时序脚本就是层层嵌套的 `if doXX:`。把每一层门按这一枪的 `globals`
 求值，就得到真正的时间线：哪些段会执行、哪些不会、以及是哪一位开关被关掉了。
@@ -16,7 +16,7 @@ r"""Which branches of a labscript sequence will actually run under a given panel
 「值为 true、但引用它的门全都不开」的开关单独列出——那些才是让时间线看起来比
 实际更热闹的元凶。
 
-刻意不做的三件事（见 knowledge/panel_path.md）：
+刻意不做的三件事：
   * 函数体不展开；模块级调用了本地函数时，只标一条 MAYBE 说明逻辑不在本查询里；
   * 循环体内一律按 MAYBE 走，不模拟迭代次数；
   * `exec`/`eval` 生成的代码看不见。
