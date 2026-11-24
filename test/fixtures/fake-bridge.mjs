@@ -67,7 +67,7 @@ function answer(cmd, args) {
     return res
   }
   if (cmd === 'engage') {
-    return { accepted: true, run_folder: '/tmp/runs/run_000001', mapped_run_folder: '/mnt/lab/runs/run_000001', n_shots_at_submit: 2, expected_n_shots: 2, labscript: 'mock_sequence.py', submitted_at: submittedAt() }
+    return { accepted: true, run_folder: '/tmp/runs/run_000001', mapped_run_folder: '/mnt/lab/runs/run_000001', n_shots_at_submit: 2, expected_n_shots: 2, labscript: 'mock_sequence.py', submitted_at: submittedAt(), started: { waited_s: 1.2, n_h5: 1 } }
   }
   if (cmd === 'wait') {
     return { run_folder: args.run_folder, mapped_run_folder: mappedRun(args.run_folder), expected_n_shots: args.expected_n_shots || 2, n_h5: 2, complete: true, timed_out: false, elapsed: 1.2 }
@@ -81,6 +81,18 @@ function answer(cmd, args) {
     return { run_folder: args.run_folder, mapped_run_folder: mappedRun(args.run_folder), folder_exists: knownRun(args.run_folder), n_h5: 1, n_executed: 0, expected_n_shots: total, complete: false }
   }
   if (cmd === 'abort') return { aborted: true, result: { ok: true } }
+  if (cmd === 'branch') {
+    const folder = args.run_folder ? String(args.run_folder) : null
+    return {
+      source: folder ? 'run ' + folder : 'panel',
+      script: folder ? folder + '/mock_sequence.py' : '/lab/mock_sequence.py',
+      lines: 120,
+      n_globals: 30,
+      counts: { gates: 8, running: 3, skipped: 4, maybe: 1 },
+      stranded: [{ name: 'do_Ryd_420_light_shift_cali', reason: 'parent do_light_shift_calibration is false (line 42)' }],
+      undecided: [{ name: 'do_probe' }],
+    }
+  }
   if (cmd === 'data') {
     const allGlobals = { amplitude: 0.5, do_acquire: true }
     const keys = Array.isArray(args.keys) ? args.keys.map(String) : null

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.7
+
+Field round from the Rb_Rydberg_Lab deployment (2026-11-18), where the plugin is driven
+against a live runmanager and BLACS every day. Three behaviours changed; the rest is
+reporting.
+
+- **engage is verified, not assumed.** runmanager's `on_engage_clicked` catches every
+  exception from `parse_globals` / `make_h5_files` and prints it only in its GUI output
+  box, so `Client.engage()` returns normally even when nothing was compiled. `labs_engage`
+  and `labs_protocol run` now wait up to `engage.verifyS` (default 8 s) for the run folder
+  and its first shot file, and refuse with `ENGAGE_NOT_STARTED` instead of reporting a
+  submission that never started. A successful submit says `verified: shot file(s) appeared
+  in N s`.
+- **A leftover pending run no longer gates engage.** `clearStalePending` threw
+  `RUN_PENDING` for every unfinished run, and its auto-drop branch required
+  `folder_exists`, which a silent engage failure never creates, so one phantom submission
+  blocked every later engage. `resolvePending` replaces it: a zero-shot entry older than
+  `engage.staleS` is dropped (`dropped_stale_pending`); anything else is superseded and
+  reported (`superseded_pending`, with shot count and age). runmanager itself accepts
+  another engage at any time, so the tool must not be stricter than the hardware.
+  `labs_status` labels its last-run line as bookkeeping.
+- **`labs_abort` removed from the tool list.** runmanager's abort only sets a sticky
+  `compilation_aborted` flag that a close-following engage inherits, so "abort then engage"
+  printed `Compilation aborted.` and built no shot files. Stopping an executed shot queue
+  belongs to the BLACS side (`dsh-labscript-ext labx_blacs pause/stop`); the bridge keeps
+  the `abort` command for scripts and internal use. Hints that offered `labs_abort` now
+  point at `labs_wait` with an explicit `run_folder`.
+- **`labs_branch`: read-only branch reachability.** Vendors the lab's
+  `tools/active_path.py` analyzer (three-valued evaluation; function bodies, loops and
+  `exec` are MAYBE) and exposes it through a new `branch` bridge command. Panel mode uses
+  the loaded script and the current panel globals; run mode (`run_folder=`) uses that
+  run's own `.py` copy and first-shot globals, so an old shot is judged by the script that
+  produced it, offline. It parses the labscript and never executes it: no writes, no runs,
+  no labscript import, and it never gates engage. It reports run/skip/maybe counts and the
+  switches that are true but whose gates never opened, with the parent gate that blocks
+  them.
+- `docs/ENGAGE.md` documents every pre-engage check, in order, and why each one exists.
+- Tests: 48 python (44 + the analyzer suite + 3 integration) + 53 node.
+
 ## 0.3.5
 
 Field audit 2026-11-16 (labscript 3.3.1, labscript_utils 3.3.1, runmanager 3.2.1,

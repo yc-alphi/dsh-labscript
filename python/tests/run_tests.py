@@ -1043,6 +1043,79 @@ def test_append_event_never_raises():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+BRANCH_SCRIPT = """
+if do_outer:
+    if do_inner:
+        x = 1
+if do_outer and do_inner:
+    x = 2
+"""
+
+
+def _write_branch_fixture(folder):
+    script = os.path.join(folder, "Benchmarking_test.py")
+    with open(script, "w", encoding="utf-8") as handle:
+        handle.write(BRANCH_SCRIPT)
+    return script
+
+
+def test_branch_run_mode_uses_run_copy():
+    """A run is judged by its own .py copy and first-shot globals."""
+    import h5py
+    tmp = tempfile.mkdtemp(prefix="dsh-labscript-branch-run-")
+    try:
+        _write_branch_fixture(tmp)
+        with h5py.File(os.path.join(tmp, "shot_0000.h5"), "w") as handle:
+            group = handle.create_group("globals")
+            group.attrs["do_outer"] = False
+            group.attrs["do_inner"] = True
+        result = bridge.cmd_branch({}, {"run_folder": tmp})
+        assert result["source"].startswith("run"), result["source"]
+        names = [item["name"] for item in result["stranded"]]
+        assert "do_inner" in names, result["stranded"]
+        reason = [item["reason"] for item in result["stranded"] if item["name"] == "do_inner"][0]
+        assert "do_outer" in reason, reason
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_branch_panel_mode_with_mock_backend():
+    """Panel mode reads the mock panel; script= skips labscript_file()."""
+    tmp = tempfile.mkdtemp(prefix="dsh-labscript-branch-panel-")
+    try:
+        cfg = make_config(tmp)
+        script = _write_branch_fixture(tmp)
+        bridge.cmd_set(cfg, {"values": {"do_outer": False, "do_inner": True}})
+        result = bridge.cmd_branch(cfg, {"script": script})
+        assert result["source"] == "panel", result["source"]
+        names = [item["name"] for item in result["stranded"]]
+        assert "do_inner" in names, result["stranded"]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_branch_missing_folder_is_an_error():
+    missing = os.path.join(tempfile.gettempdir(), "dsh-labscript-no-such-run")
+    try:
+        bridge.cmd_branch({}, {"run_folder": missing})
+    except bridge.BridgeError as exc:
+        assert exc.code == "RUN_FOLDER_MISSING", exc.code
+    else:
+        raise AssertionError("expected RUN_FOLDER_MISSING")
+
+
+def test_branch_analyzer_suite():
+    """Port of the analyzer's own semantics tests (test_branch.py)."""
+    import io as _io
+    import unittest
+    sys.path.insert(0, HERE)
+    import test_branch
+    stream = _io.StringIO()
+    suite = unittest.defaultTestLoader.loadTestsFromModule(test_branch)
+    result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
+    assert result.wasSuccessful(), stream.getvalue()
+
+
 def main():
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     failures = 0

@@ -33,3 +33,6 @@
 #       entry: my_lab.analysis:analyze
 #       pythonPaths: [/path/to/my_lab]
 #     approval: { engage: true, protocolRun: true }
+#     # engage 之后最多等 verifyS 秒看首个 shot 文件出现，看不到就报 ENGAGE_NOT_STARTED
+#     # （runmanager 把编译错误只打到 output tab，插件读不到）
+#     engage: { verifyS: 8 }

@@ -9,12 +9,13 @@ files. It does not require any custom BLACS/lyse patch. Everything lab-specific
 
 ## Status
 
-v0.3.5. The mock-labscript backend, the protocol/postprocess flow and the
+v0.3.7. The mock-labscript backend, the protocol/postprocess flow and the
 snapshot/diagnosis behaviour are covered by node and python tests. A client
 configuration page (Plugins page) and a read-only `labs_doctor` are included. The real
-labscript backend is implemented against the stock runmanager remote API but has
-not yet been validated on laboratory hardware. Start real-machine work with a
-read-only status call, then a single-key write/restore, then a few shots.
+labscript backend runs against the stock runmanager remote API; 0.3.6 and 0.3.7 come
+from day-to-day use on laboratory hardware (verified engage, non-blocking pending, and
+the read-only branch check). Start real-machine work with a read-only status call, then
+a single-key write/restore, then a few shots.
 
 ## Requirements
 
@@ -44,8 +45,8 @@ config). Run `labs_doctor` first if anything looks misconfigured.
 | labs_set | Write panel globals (or raw expressions, or the repetition counter). Snapshots the panel first, then reports unchanged keys, the axes left in place and any axis it did not touch. Does not run. |
 | labs_engage | Submit the current panel as one sequence (shot files to BLACS); returns immediately with n_shots_at_submit and expected_n_shots. Refuses over run_limits.maxTotalShots |
 | labs_wait | Wait (blocking, with timeout) for the pending run; finalizes a pending protocol: postprocess, finish write-back, restore |
-| labs_abort | Abort the current submission |
 | labs_data | Read the run folder HDF5: first-shot globals, executed vs shot-file count, the real expansion structure (outer/zip axes) and, with scan, a per-shot table |
+| labs_branch | Read-only branch reachability: parse the labscript against the panel (or a run folder's own copy) and list which `if doXX:` branches run/skip, plus true switches whose gates never opened and the parent gate that blocks them |
 | labs_protocol | list / show / run YAML fixed-operation protocols; show prints the postprocess and finish write-back plan before the run |
 | labs_restore | Restore the panel from the latest snapshot taken before a write |
 
@@ -145,8 +146,8 @@ is not a physics simulation.
 ## Development
 
     npm install              # only runtime dependency: yaml
-    npm test                 # node --test, 55 tests (fake bridge, no python needed)
-    python python/tests/run_tests.py   # 44 tests (needs numpy + h5py)
+    npm test                 # node --test, 53 tests (fake bridge, no python needed)
+    python python/tests/run_tests.py   # 48 tests (needs numpy + h5py)
     LABSCRIPT_PYTHON=/path/to/python3 node scripts/demo.mjs   # end-to-end mock demo
 
 A fresh clone must run `npm install` before `npm test`; the CI workflow does this.
@@ -155,6 +156,7 @@ A fresh clone must run `npm install` before `npm test`; the CI workflow does thi
 
 - docs/README.zh.md - Chinese guide
 - docs/INSTALL.zh.md - local DSH profile install
+- docs/ENGAGE.md - every pre-engage check, in order, and why it exists
 
 ## Terminology
 
@@ -173,7 +175,7 @@ and the field names are unchanged:
 ## Boundaries
 
 - Real hardware: engage/protocol run ask for a DSH approval (one-shot) when the
-  backend is labscript; abort and panel writes do not. The plugin is not a
+  backend is labscript; panel writes do not. The plugin is not a
   hardware interlock.
 - Optional hard limits (limits/channels entries with min and/or max, plus
   run_limits) are checked on panel writes and protocol planning; boolean values
@@ -200,19 +202,20 @@ and the field names are unchanged:
 - Completion is detected from the run folder on the filesystem (HDF5 count,
   stable file sizes, and a readable last shot); stock labscript has no
   run-state query.
-- Cancelling labs_wait only stops waiting: the run keeps going. Call labs_abort
-  explicitly when something must stop; labs_abort also cancels an in-flight labs_wait.
-  labscript abort stops compiling/submitting new shots; shots already queued in BLACS
-  or running are not stopped.
+- Cancelling labs_wait only stops waiting: the run keeps going. The plugin exposes no
+  abort tool: stopping a shot queue is BLACS-side work (dsh-labscript-ext labx_blacs
+  pause/stop), and compilation abort remains an internal bridge command. A leftover
+  pending run never blocks the next engage.
 - labs_wait reports a diagnosis (complete, no_shots, compile_stalled, compiling,
   compiled_not_executed, partial). no_shots and compile_stalled come back before the
   timeout when nothing new appeared for engage.noShotS seconds: runmanager probably
   aborted the compilation, so read its output. compiled_not_executed means shots were
   compiled but show no acquisition data yet; BLACS may be paused or not executing the queue.
-- labs_engage only reports that runmanager accepted the submission; compilation errors are
-  invisible to it. A pending submission with no shots at all is dropped after
-  engage.staleS seconds and reported as dropped_stale_pending, so a dead run does not block
-  the next one forever.
+- runmanager accepts engage even when its compile step fails (it prints the error only in
+  its output tab), so labs_engage verifies that the run folder and its first shot file
+  appear within engage.verifyS (default 8 s) and refuses with ENGAGE_NOT_STARTED otherwise.
+  A pending submission never blocks the next engage: no shots after engage.staleS is
+  dropped (dropped_stale_pending), anything else is superseded and reported.
 - Shot h5 files exist before they are executed: progress reports n_h5 (files) and
   n_executed (shots with acquisition data), and completion requires acquisition data.
 - The pending run is stored under the pathMap-mapped folder (the raw runmanager path is kept

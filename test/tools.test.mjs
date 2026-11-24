@@ -59,7 +59,7 @@ function assertLossless(value, path) {
 
 test('registers nine tools and one skill', () => {
   const plugin = makePlugin()
-  assert.deepEqual([...plugin.tools.keys()].sort(), ['labs_abort', 'labs_data', 'labs_doctor', 'labs_engage', 'labs_protocol', 'labs_restore', 'labs_set', 'labs_status', 'labs_wait'])
+  assert.deepEqual([...plugin.tools.keys()].sort(), ['labs_branch', 'labs_data', 'labs_doctor', 'labs_engage', 'labs_protocol', 'labs_restore', 'labs_set', 'labs_status', 'labs_wait'])
   assert.equal(plugin.skills.length, 1)
   assert.equal(plugin.skills[0].name, 'labscript')
   assert.equal(plugin.tools.get('labs_set').isConcurrencySafe(), false)
@@ -189,14 +189,6 @@ test('rendered output uses pathMap-mapped paths', async () => {
   assert.match(render('labs_data', {}, data), /mnt\/lab\/runs\/run_000001/)
 })
 
-test('labs_abort clears pending state', async () => {
-  const plugin = makePlugin()
-  await plugin.tools.get('labs_engage').execute({}, exec)
-  await plugin.tools.get('labs_abort').execute({}, exec)
-  const status = await plugin.tools.get('labs_status').execute({}, exec)
-  assert.equal(status.last_run, undefined)
-})
-
 test('real backend asks approval and fails closed when rejected', async () => {
   const plugin = makePlugin({ backend: 'labscript' }, 'rejected')
   await assert.rejects(plugin.tools.get('labs_engage').execute({}, exec), (error) => {
@@ -268,14 +260,17 @@ test('a pending run with no shots is dropped once it is stale', async () => {
   }
 })
 
-test('a fresh pending run still blocks the next engage', async () => {
+test('a fresh pending run is superseded, not blocked', async () => {
   const plugin = makePlugin()
   await plugin.tools.get('labs_engage').execute({ note: 'first' }, exec)
-  await assert.rejects(
-    () => plugin.tools.get('labs_engage').execute({ note: 'second' }, exec),
-    (error) => error instanceof LabError && error.code === 'RUN_PENDING' &&
-      /still in progress/.test(error.message) && /labs_abort/.test(error.message),
-  )
+  const second = await plugin.tools.get('labs_engage').execute({ note: 'second' }, exec)
+  assert.ok(second.superseded_pending, 'expected the older submission to be superseded')
+  assert.equal(second.superseded_pending.n_h5, 1)
+  assert.equal(second.superseded_pending.expected_n_shots, 2)
+  assertLossless(second)
+  const text = plugin.tools.get('labs_engage').output.render({}, second)[0].text
+  assert.ok(text.includes('superseded pending run: /mnt/lab/runs/run_000001 (1/2 shots, '), text)
+  assert.ok(text.includes(' s old; still tracked, pass its run_folder to labs_wait)'), text)
 })
 
 test('labs_protocol show prints the closest script keys for missing plan keys', async () => {
@@ -384,4 +379,29 @@ test('labs_protocol show prints the postprocess and finish plan', async () => {
   const text = plugin.tools.get('labs_protocol').output.render({ action: 'show' }, show)[0].text
   assert.match(text, /postprocess: demo\.peaks/)
   assert.match(text, /finish: panel duration_test_us<-fit\.center  history demo\.peaks\.center_us<-fit\.center  restore yes/)
+})
+
+test('labs_engage reports the verified first shot file', async () => {
+  const plugin = makePlugin()
+  const value = await plugin.tools.get('labs_engage').execute({}, exec)
+  const text = plugin.tools.get('labs_engage').output.render({}, value)[0].text
+  assert.match(text, /verified: shot file\(s\) appeared in 1\.2 s/)
+})
+
+test('labs_branch lists stranded switches and the gate that blocks them', async () => {
+  const plugin = makePlugin()
+  const value = await plugin.tools.get('labs_branch').execute({}, exec)
+  assertLossless(value)
+  const text = plugin.tools.get('labs_branch').output.render({}, value)[0].text
+  assert.match(text, /branch: mock_sequence\.py {2}source: panel {2}\(120 lines \/ 30 globals\)/)
+  assert.match(text, /gates 8: 3 run \/ 4 skip \/ 1 maybe/)
+  assert.match(text, /ON but never reached \(1\):/)
+  assert.match(text, /do_Ryd_420_light_shift_cali: parent do_light_shift_calibration is false \(line 42\)/)
+  assert.match(text, /undecided switches \(1\): do_probe/)
+})
+
+test('labs_branch passes run_folder through to the bridge', async () => {
+  const plugin = makePlugin()
+  const value = await plugin.tools.get('labs_branch').execute({ run_folder: '/mnt/lab/runs/run_000001' }, exec)
+  assert.equal(value.script, '/mnt/lab/runs/run_000001/mock_sequence.py')
 })

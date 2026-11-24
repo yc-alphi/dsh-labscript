@@ -1,6 +1,6 @@
 """dsh-labscript bridge: one JSON request on stdin, one JSON envelope on stdout.
 
-commands: status, set, engage, wait, abort, data, restore,
+commands: status, set, engage, wait, abort, data, branch, restore,
           protocol_plan, protocol_start, protocol_finalize, progress
 
 The node plugin spawns this script with one python interpreter configured by the
@@ -1142,10 +1142,12 @@ def cmd_engage(config, args):
         run_folder = result.get("run_folder")
     else:
         run_folder = getattr(result, "run_folder", None)
+    started = verify_engage(config, run_folder, n_shots)
     out = {
         "accepted": True,
         "run_folder": run_folder,
         "mapped_run_folder": map_path(config, run_folder),
+        "started": started,
         "n_shots_at_submit": n_shots,
         "expected_n_shots": int(args.get("expected_n_shots") or n_shots),
         "labscript": map_path(config, backend.labscript_file()),
@@ -1159,8 +1161,46 @@ def cmd_engage(config, args):
 BLACS_NO_DATA_HINT = (
     "shot files exist but show no acquisition data: BLACS may be paused, may have kept the shot out of its queue "
     "(a shot's connection table must be a subset of the lab connection table) or re-queued it after a device "
-    "programming timeout. Check the BLACS GUI, then labs_abort if needed."
+    "programming timeout. Check the BLACS GUI and restart the queue there; a new labs_engage is not blocked by this run."
 )
+
+
+def verify_engage(config, run_folder, expected_n_shots):
+    """Wait out the few seconds in which a started compilation writes its first shot file.
+
+    runmanager's on_engage_clicked catches every exception raised by parse_globals /
+    make_h5_files and only prints it in the GUI output box, so a remote engage() returns
+    normally even when nothing was compiled. The run folder and its first h5 are written
+    by the compile thread right after engage, so a folder that never appears did not
+    start: refuse instead of reporting a submission that does not exist.
+    """
+    engage_cfg = config.get("engage") or {}
+    timeout = float(engage_cfg.get("verifyS") or 8.0)
+    poll = float(engage_cfg.get("verifyPollS") or 0.25)
+    folder = map_path(config, run_folder)
+    start = time.time()
+    last = None
+    while True:
+        shots = sorted(glob.glob(os.path.join(folder, "**", "*.h5"), recursive=True)) if folder else []
+        last = {
+            "run_folder": run_folder,
+            "mapped_run_folder": folder,
+            "folder_exists": bool(folder) and os.path.isdir(folder),
+            "n_h5": len(shots),
+            "waited_s": round(time.time() - start, 1),
+        }
+        if last["folder_exists"] and last["n_h5"] > 0:
+            return last
+        if time.time() - start >= timeout:
+            break
+        time.sleep(poll)
+    raise BridgeError(
+        "ENGAGE_NOT_STARTED",
+        "engage was accepted by runmanager but no shot file appeared for " + str(run_folder) +
+        " within " + str(last["waited_s"]) + " s: the compilation never started, so this is NOT a submitted run",
+        dict(last, expected_n_shots=expected_n_shots,
+             hint="runmanager prints the parse/compile error in its output tab and does not return it over remote; read that tab. Do not call labs_wait on this folder."),
+    )
 
 
 def wait_for_run(config, run_folder, expected, timeout_s):
@@ -1243,12 +1283,13 @@ def wait_for_run(config, run_folder, expected, timeout_s):
                 diagnosis = "no_shots"
                 hint = ("no shot h5 appeared in " + str(int(no_shot)) + " s: the compilation probably aborted "
                         "(runmanager shows the error) or BLACS is not running. Check runmanager, call labs_wait "
-                        "again to keep waiting, or labs_abort.")
+                        "again to keep waiting, or resubmit: a pending entry with no shots is dropped by the next engage.")
             else:
                 diagnosis = "compile_stalled"
                 hint = ("compilation stopped at " + str(count) + " of " + str(want) + " shot h5 files and "
                         "nothing changed for " + str(int(no_shot)) + " s: it probably aborted (runmanager shows "
-                        "the error). Check runmanager, call labs_wait again to keep waiting, or labs_abort.")
+                        "the error). Check runmanager, call labs_wait again to keep waiting, or resubmit: the next "
+                        "engage supersedes this pending entry.")
             return result(False, False, diagnosis, time.time() - start, hint)
         if time.time() - start >= timeout:
             if count == 0:
@@ -1275,8 +1316,10 @@ def cmd_abort(config, args):
     backend = make_backend(config)
     backend_name = (config.get("backend") or "").lower()
     if backend_name == "labscript":
-        note = ("labscript abort stops compiling/submitting new shots. Shots that are already compiled and queued "
-                "in BLACS, or currently running, are not stopped by it. This is not a hardware interlock.")
+        note = ("internal command (no labs_abort tool): stops compiling/submitting further shots of the current "
+                "queue item. Shots that are already compiled and queued in BLACS, or currently running, are not "
+                "stopped; stopping executed shots belongs to the BLACS-side tools (dsh-labscript-ext). "
+                "Not a hardware interlock.")
     else:
         note = "mock backend abort is a no-op."
     result = backend.abort()
@@ -1529,11 +1572,18 @@ def cmd_protocol_start(config, args):
         return {"plan": public_plan(plan), "snapshot": snap, "steps": steps, "engage": None, "n_shots_at_submit": panel_n_shots}
     result = backend.engage()
     run_folder = result.get("run_folder") if isinstance(result, dict) else getattr(result, "run_folder", None)
+    try:
+        started = verify_engage(config, run_folder, plan["expected_n_shots"])
+    except BridgeError as exc:
+        detail = dict(exc.detail or {})
+        detail["snapshot"] = snap
+        detail["hint"] = (detail.get("hint") or "") + " The panel was already written for this protocol; labs_restore can undo it."
+        raise BridgeError(exc.code, exc.message, detail)
     out = {
         "plan": public_plan(plan),
         "snapshot": snap,
         "steps": steps,
-        "engage": {"accepted": True, "run_folder": run_folder, "mapped_run_folder": map_path(config, run_folder), "n_shots_at_submit": panel_n_shots},
+        "engage": {"accepted": True, "run_folder": run_folder, "mapped_run_folder": map_path(config, run_folder), "started": started, "n_shots_at_submit": panel_n_shots},
         "n_shots_at_submit": panel_n_shots,
         "expected_n_shots": plan["expected_n_shots"],
         "submitted_at": now_iso(),
@@ -1728,6 +1778,72 @@ def cmd_doctor(config, args):
     return {"checks": checks, "backend": backend, "python": sys.version.split()[0]}
 
 
+def cmd_branch(config, args):
+    """Read-only: which branches of the labscript actually run under these globals?
+
+    panel mode (no run_folder): current backend globals + the loaded script.
+    run mode: the .py copy and first-shot globals inside the run folder, so an old
+    run is judged by the script that actually produced it. Never executes the script.
+    """
+    try:
+        from active_path import path as branch_path
+    except Exception as exc:  # pragma: no cover - packaged next to bridge.py
+        raise BridgeError("BRANCH_UNAVAILABLE", "active_path.py missing next to bridge.py: " + str(exc))
+    run_folder = args.get("run_folder")
+    script = args.get("script")
+    if run_folder:
+        folder = map_path(config, run_folder)
+        if not os.path.isdir(folder):
+            raise BridgeError("RUN_FOLDER_MISSING", "run folder does not exist: " + str(folder), {
+                "run_folder": run_folder, "mapped_run_folder": folder})
+        if not script:
+            candidates = sorted(glob.glob(os.path.join(folder, "*.py")))
+            if not candidates:
+                raise BridgeError("SCRIPT_NOT_FOUND", "no .py copy in run folder: " + str(folder))
+            if len(candidates) > 1:
+                raise BridgeError("SCRIPT_NOT_FOUND", "run folder has %d .py files; pass script=" % len(candidates),
+                                  {"candidates": candidates})
+            script = candidates[0]
+        ensure_h5_lock()
+        import h5py
+        shots = sorted(glob.glob(os.path.join(folder, "*.h5")))
+        if not shots:
+            raise BridgeError("NO_SHOTS", "run folder has no .h5 file: " + str(folder))
+        with h5py.File(shots[0], "r", locking=False) as handle:
+            if "globals" not in handle:
+                raise BridgeError("NO_GLOBALS", "shot h5 has no globals group: " + shots[0])
+            globals_dict = dict((key, value.item() if hasattr(value, "item") else value)
+                                for key, value in handle["globals"].attrs.items())
+        source = "run " + str(args.get("run_folder"))
+    else:
+        backend = make_backend(config)
+        if not script:
+            script = backend.labscript_file()
+        globals_dict = backend.get_globals(raw=False)
+        source = "panel"
+    if not script:
+        raise BridgeError("SCRIPT_NOT_FOUND", "no labscript file loaded; pass script=")
+    script = map_path(config, script)
+    if not os.path.isfile(script):
+        raise BridgeError("SCRIPT_NOT_FOUND", "labscript file is not readable: " + str(script), {
+            "hint": "pass script= to the labscript path; pathMap applies"})
+    try:
+        result = branch_path(script, globals_dict)
+    except SyntaxError as exc:
+        raise BridgeError("SCRIPT_SYNTAX", "cannot parse labscript: %s (line %s)" % (exc.msg, exc.lineno))
+    except Exception as exc:
+        raise BridgeError("BRANCH_FAILED", type(exc).__name__ + ": " + str(exc))
+    return {
+        "source": source,
+        "script": script,
+        "lines": result.get("lines"),
+        "n_globals": result.get("n_globals"),
+        "counts": result.get("counts"),
+        "stranded": result.get("stranded"),
+        "undecided": result.get("undecided"),
+    }
+
+
 HANDLERS = {
     "status": cmd_status,
     "set": cmd_set,
@@ -1736,6 +1852,7 @@ HANDLERS = {
     "abort": cmd_abort,
     "progress": cmd_progress,
     "data": cmd_data,
+    "branch": cmd_branch,
     "restore": cmd_restore,
     "protocol_plan": cmd_protocol_plan,
     "protocol_start": cmd_protocol_start,
