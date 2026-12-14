@@ -1,6 +1,6 @@
 {
   "name": "dsh-labscript",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "Control labscript-suite experiments from DeepSeek Harness: runmanager globals and scans, submits and waits, YAML fixed-operation protocols with postprocess write-back, panel snapshots, a built-in mock backend and a read-only doctor. 0.3.7 verifies engage, keeps a leftover pending run from blocking the next one, and adds a read-only branch check.",
   "type": "module",
   "main": "lib/index.js",
@@ -52,14 +52,14 @@
     "automation"
   ],
   "license": "MIT",
-  "author": "ycAlphi (https://github.com/ycAlphi)",
+  "author": "yc-alphi (https://github.com/yc-alphi)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ycAlphi/dsh-labscript.git"
+    "url": "git+https://github.com/yc-alphi/dsh-labscript.git"
   },
-  "homepage": "https://github.com/ycAlphi/dsh-labscript#readme",
+  "homepage": "https://github.com/yc-alphi/dsh-labscript#readme",
   "bugs": {
-    "url": "https://github.com/ycAlphi/dsh-labscript/issues"
+    "url": "https://github.com/yc-alphi/dsh-labscript/issues"
   },
   "scripts": {
     "test": "node --test test/bridge.test.mjs test/protocols.test.mjs test/tools.test.mjs test/runtime.test.mjs test/store.test.mjs test/client.test.mjs",

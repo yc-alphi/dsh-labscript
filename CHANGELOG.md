@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9
+
+Repository maintenance; no behaviour change. The GitHub account was renamed from `ycAlphi`
+to `yc-alphi`, so `author`, `repository`, `homepage` and `bugs` in `package.json` point at
+the new URLs. The old ones still redirect, so nothing breaks for existing links.
+
 ## 0.3.8
 
 - User-facing text no longer names a deployment-specific BLACS control plugin. Stopping a
