@@ -1,232 +1,148 @@
 # dsh-labscript
 
-Control a [labscript-suite](https://labscriptsuite.org/) experiment from DeepSeek Harness (DSH).
+DeepSeek Harness (DSH) integration for [labscript-suite](https://labscriptsuite.org/) experiment
+control. This package is now a thin DSH adapter: the tools, Python bridge, YAML protocol runner,
+lyse multishot analysis, mock backend and stdio MCP server live in the companion
+[`labscript-mcp`](https://github.com/yc-alphi/labscript-mcp) repository and package.
 
-The plugin exposes the stock labscript control surface only: the runmanager remote API
-(panel globals, n_shots, engage, abort, run_shots, error_in_globals) plus the shot HDF5
-files. It does not require any custom BLACS/lyse patch. Everything lab-specific
-(analysis, protocols, hard limits) is supplied by configuration.
+The adapter supplies only the DSH-specific behaviour:
+
+- the ten `labs_*` tools, mounted through the DSH tools service;
+- the `labscript` runtime skill;
+- one-shot `allowed-once` hardware approval through DSH's approval service;
+- the `/dsh-labscript/api` routes and the Plugins-page configuration form.
 
 ## Status
 
-v0.3.9. The mock-labscript backend, the protocol/postprocess flow and the
-snapshot/diagnosis behaviour are covered by node and python tests. A client
-configuration page (Plugins page) and a read-only `labs_doctor` are included. The real
-labscript backend runs against the stock runmanager remote API; 0.3.6 to 0.3.9 come
-from day-to-day use on laboratory hardware (verified engage, non-blocking pending, and
-the read-only branch check). Start real-machine work with a read-only status call, then
-a single-key write/restore, then a few shots.
+v0.4.0. The runtime core is `labscript-mcp@0.4.0`. The DSH plugin keeps its historical state
+locations (`DSH_HOME` for runtime state, `~/.dsh-labscript` for panel snapshots and mock state).
+The MCP server is not shipped in this package; start it from `labscript-mcp` when you need an MCP
+host. The 0.4.0 core changes are listed in the companion
+[changelog](https://github.com/yc-alphi/labscript-mcp/blob/main/CHANGELOG.md).
 
 ## Requirements
 
-- DSH >= 0.2 and Node.js ^22.19 or >= 24.
-- Python >= 3.9. Mock mode needs only numpy >= 1.23 and h5py >= 3.8; real
-  hardware needs the labscript-suite Python environment (labscript, runmanager,
-  labscript_utils, zprocess importable). Tested with Python 3.11.0,
-  numpy 2.2.5, h5py 3.13.0. The plugin never stores credentials; zprocess
-  authentication is read by labscript from labconfig.
+- DSH >= 0.2 and Node.js `^22.19` or `>=24`.
+- Python >= 3.9. Mock mode needs `numpy >= 1.23` and `h5py >= 3.8`; real hardware needs the
+  labscript-suite Python environment (`labscript`, `runmanager`, `labscript_utils`, `zprocess`
+  importable).
 
 ## Install
 
-Install the npm package `dsh-labscript` (add it to the DSH profile
-dependencies and run `pnpm install`), or clone this repository and use a
-`link:` dependency for local development. docs/INSTALL.zh.md walks through both. The backend defaults to
-`mock-labscript`; real hardware is only used when the config sets
-`backend: labscript` explicitly. Connection settings can be edited in
-Plugins -> dsh-labscript after install (advanced keys stay in the profile
-config). Run `labs_doctor` first if anything looks misconfigured.
-
-## Tools
-
-| Tool | What it does |
-|---|---|
-| labs_doctor | Read-only configuration diagnostic: python, numpy/h5py, labscript/runmanager, paths, approval, versions. |
-| labs_status | Read the panel: labscript, globals, n_shots, error_in_globals, run_shots, shuffle, pending run progress, snapshot directory |
-| labs_set | Write panel globals (or raw expressions, or the repetition counter). Snapshots the panel first, then reports unchanged keys, the axes left in place and any axis it did not touch. Does not run. |
-| labs_engage | Submit the current panel as one sequence (shot files to BLACS); returns immediately with n_shots_at_submit and expected_n_shots. Refuses over run_limits.maxTotalShots |
-| labs_wait | Wait (blocking, with timeout) for the pending run; finalizes a pending protocol: postprocess, finish write-back, restore |
-| labs_data | Read the run folder HDF5: first-shot globals, executed vs shot-file count, the real expansion structure (outer/zip axes) and, with scan, a per-shot table |
-| labs_branch | Read-only branch reachability: parse the labscript against the panel (or a run folder's own copy) and list which `if doXX:` branches run/skip, plus true switches whose gates never opened and the parent gate that blocks them |
-| labs_protocol | list / show / run YAML fixed-operation protocols; show prints the postprocess and finish write-back plan before the run |
-| labs_restore | Restore the panel from the latest snapshot taken before a write |
-
-A runtime skill named labscript carries the workflow rules (status first, fixed
-protocols for stable flows, submit then end the turn, one run at a time, never
-guess panel state).
-
-## Fixed-operation protocols
-
-    name: demo_scan
-    labscript: /path/to/your/sequence.py   # or: joint_script: registry_key
-    set:
-      do_acquire: true
-      amplitude: 0.5
-    scan:
-      duration_test_us: np.linspace(0.0, 8.0, 5)   # expression, number or list
-    reps: 2
-    postprocess: demo.peaks                        # entry configured once
-    finish:
-      restore: true
-      panel:
-        duration_test_us: fit.center               # written back to the panel
-      history:
-        demo.peaks.center_us: fit.center           # appended to the calibration jsonl
-
-    labs_protocol show demo_scan     # validates the plan and hard limits
-    labs_protocol run demo_scan      # set + scan + reps + engage, returns immediately
-    labs_wait                        # waits, then postprocess -> finish -> restore
-
-`postprocess.entry` is called as `analyze(run_folder, scan_global, reps, name)`; when the
-function accepts it, `scan_globals=[...]` (every axis, in order) is passed as well, so a 2D
-scan is not limited to its first axis. A `finish` value that is missing or not a number is
-reported as `skipped` and printed by `labs_wait` instead of being dropped silently.
+Add the plugin to a DSH profile as `"dsh-labscript": "^0.4.0"`; `labscript-mcp@^0.4.0` is installed
+as a dependency. Then restart DSH. See [docs/INSTALL.zh.md](docs/INSTALL.zh.md) for the profile
+steps and the local `link:` development option.
 
 ## Configuration
 
-Add one row to your DSH profile patch (see examples/config.example.yml):
+The plugin receives a normal DSH config mapping. The full key reference lives in the
+[labscript-mcp README](https://github.com/yc-alphi/labscript-mcp#readme); the common settings are:
 
     - id: dsh-labscript
       name: dsh-labscript
       config:
         python: /path/to/labscript-suite/python
-        backend: labscript
-        # runmanager: { host: 127.0.0.1, port: 42523, timeoutS: 10 }   # optional; labconfig otherwise
+        backend: labscript                 # mock-labscript is the default
+        # runmanager: { host: 127.0.0.1, port: 42523, timeoutS: 10 }   # labconfig otherwise
         protocolsDir: /path/to/protocols
         scriptsFile: /path/to/scripts.json
         hardLimitsFile: /path/to/hard_limits.json
         calibrationLog: /path/to/calibration.jsonl
         pathMap:
-          - { remotePrefix: "E:/Experiments", localPrefix: "//lab-pc/Experiments" }
+          - { remotePrefix: "Z:/data", localPrefix: "/mnt/data" }
         reps: { global: dummy_iterator }
         postprocess:
-          entry: my_lab.analysis:analyze
-          pythonPaths: [/path/to/my_lab]
-        approval: { engage: true, protocolRun: true }
+          entry: my_analysis.analyze:analyze
+          pythonPaths: [/path/to/my_analysis]
+        analysis:
+          enabled: true
+          scriptDirs: [/path/to/lyse_multishot_scripts]
+          logRoot: /path/to/analysis_logs
+          timeoutS: 180
+        engage:
+          timeoutS: 900
+          noShotS: 25
+          staleS: 180
+          verifyS: 8
 
-`pathMap` rewrites paths reported by runmanager (remote drive letters such as
-`E:/Experiments`) into paths this machine can open (UNC shares). Tool output is
-already mapped: `labs_status`, `labs_engage`, `labs_wait`, `labs_data` and
-`labs_protocol` show local paths, while `run_folder` keeps the raw runmanager
-value next to `mapped_run_folder`.
+The Plugins page edits `backend`, `python`, `runmanager` and `protocolsDir`. Everything else stays
+in the profile patch. A corrupt `labscript.config.json` makes every tool refuse to run rather than
+silently falling back to the mock panel.
 
-`runmanager` may be omitted: host, port and timeout then come from labscript's labconfig
-(`[servers] runmanager`, `[ports] runmanager` — default 42523 — and
-`[timeouts] communication_timeout` — default 60 s), the same way `runmanager.remote.Client`
-resolves them. Configured values override labconfig. The Plugins page leaves host/port blank
-for that reason; typing them pins them. The DSH-side bridge budget (`requestTimeoutMs`,
-default 180 s) stays above that timeout, so a slow RPC is not cut short by the host.
+Connection defaults: when `runmanager` is omitted, host, port and timeout come from labscript's
+labconfig. `backend` defaults to `mock-labscript`; real hardware requires an explicit `backend:
+labscript`. The Python interpreter must be able to import numpy and h5py. zprocess credentials are
+read by labscript itself from labconfig; this package stores no credentials.
 
-`engage` controls how a submitted run is watched: `timeoutS` (default 900) is the
-total wait budget of one `labs_wait`, `noShotS` (default 25) makes the wait return
-early with a diagnosis when no shot appeared, `staleS` (default 180) drops a pending
-submission that never produced a single shot, `pollS`, `settleS` and `stallS` tune the
-polling and the compiled-not-executed detection.
+## Tools and skill
 
-    engage: { timeoutS: 900, noShotS: 25, staleS: 180, stallS: 20 }
+The DSH adapter mounts the same ten tools as `labscript-mcp`. Their descriptions and full behaviour
+are documented in the companion README; the short version:
 
-The python interpreter must be able to import numpy and h5py; the real backend
-also needs runmanager (labscript-suite). The plugin never stores credentials:
-zprocess authentication is read by labscript itself from labconfig.
+| Tool | Purpose |
+|---|---|
+| `labs_doctor` | Read-only configuration and environment diagnostic. |
+| `labs_status` | Read the panel and pending-run progress. |
+| `labs_set` | Write panel globals, with a snapshot and readback. |
+| `labs_engage` | Submit the panel as one sequence. |
+| `labs_wait` | Wait for completion; finalize protocols and their analysis. |
+| `labs_data` | Read and summarize shot HDF5 data. |
+| `labs_analysis` | Re-host a lyse multishot script and record its artifacts. |
+| `labs_branch` | Read-only branch reachability check of the labscript. |
+| `labs_protocol` | List, show and run YAML fixed-operation protocols. |
+| `labs_restore` | Restore the panel from a write snapshot. |
 
-### Mock backend
+The runtime skill `labscript` carries the operating rules (read first, prefer fixed protocols,
+submit then end the turn, report missing numbers, never guess panel state). Loading it is optional
+for the user but the model can invoke it.
 
-    backend: mock-labscript
+## Approval and the MCP server
 
-runs a built-in simulator (fake panel, fake HDF5, persistent state under
-mock.stateDir). It exists for tests, examples and hardware-free development; it
-is not a physics simulation.
+On the real backend, `labs_engage` and `labs_protocol run` call DSH's approval service and require
+`allowed-once`; a rejected or unavailable approval fails closed. Panel writes do not prompt. This is
+the existing DSH behaviour and is not a hardware interlock. The launch and wait tools are not
+approval-gated separately; the validation and hard-limit checks precede any prompt.
 
-## Install (local)
-
-    git clone <this repo> && cd dsh-labscript
-    npm install
-    # add "dsh-labscript": "link:/path/to/dsh-labscript" to the profile package.json
-    # add the bundle name and the cordis.patch.yml row; restart DSH
+The companion package also ships a stdio MCP server (`labscript-mcp`). Do not run that server and
+this DSH plugin against the same runmanager or panel at the same time; there is no cross-process
+lock. Stop one controller before switching. MCP hosts confirm writes per call using tool annotations
+rather than this plugin's approval service.
 
 ## Development
 
-    npm install              # only runtime dependency: yaml
-    npm test                 # node --test, 53 tests (fake bridge, no python needed)
-    python python/tests/run_tests.py   # 48 tests (needs numpy + h5py)
-    LABSCRIPT_PYTHON=/path/to/python3 node scripts/demo.mjs   # end-to-end mock demo
+    npm install
+    npm test          # node --test, 8 tests: client bundle + adapter integration
 
-A fresh clone must run `npm install` before `npm test`; the CI workflow does this.
+The tests use a JavaScript fake bridge; no Python is required. They cover the ten mounted tools,
+skill registration, allowed-once approval, trusted-origin `/dsh-labscript/api` config and doctor
+routes, and the DSH default state locations.
 
 ## Docs
 
-- docs/README.zh.md - Chinese guide
-- docs/INSTALL.zh.md - local DSH profile install
-- docs/ENGAGE.md - every pre-engage check, in order, and why it exists
-
-## Terminology
-
-The plugin uses short names; the labscript suite uses its own. Both describe the same objects,
-and the field names are unchanged:
-
-| plugin | labscript suite |
-|---|---|
-| run folder, `run_folder` | **shot output folder** (one **sequence**'s shot files) |
-| run, engage | one **sequence**: one shot file per point in the parameter space |
-| shot h5, `n_h5` | **shot file** (`.h5`) |
-| scan, scan axis | **parameter space**, **axis**, **expansion** (`none`/`outer`/zip group/`auto`) |
-| `n_executed` | shots that **acquired data** (`images/`, `results/`) |
-| postprocess | lyse **single-shot / multi-shot routine** |
+- [docs/INSTALL.zh.md](docs/INSTALL.zh.md) — DSH profile installation.
+- [docs/README.zh.md](docs/README.zh.md) — Chinese guide.
+- The companion `labscript-mcp` repository provides `README.md`, `docs/ENGAGE.md`, `docs/MCP.md`,
+  protocol examples and the MCP/CITATION metadata.
 
 ## Boundaries
 
-- Real hardware: engage/protocol run ask for a DSH approval (one-shot) when the
-  backend is labscript; panel writes do not. The plugin is not a
-  hardware interlock.
-- Optional hard limits (limits/channels entries with min and/or max, plus
-  run_limits) are checked on panel writes and protocol planning; boolean values
-  count as 0/1. They are advisory configuration, not a safety interlock.
-- labs_protocol show warns when a set/scan key is missing from the currently loaded
-  labscript; protocol runs ask for confirmation before proceeding on real hardware.
-- The panel's `n_shots` is the authoritative shot count. The reported scan axes and
-  `n_shots_from_arrays` are a heuristic: runmanager expands list/array globals but passes
-  tuples through unwrapped, and an expansion setting of `none` turns an array back into a
-  non-axis; neither is visible through the remote API. When the two numbers disagree,
-  `n_shots` wins and the difference is reported as such.
-- `labs_status` reports `shuffle`. With shuffle on, shot order is not axis order, so each
-  shot's parameters must be read from its own h5 globals.
-- Compilation errors appear only in runmanager's output tab. The compiler subprocess writes the
-  traceback to its stderr, which runmanager redirects to that tab (an in-memory Qt widget);
-  `runmanager.remote` has no interface for it and nothing is written to a log file. The plugin
-  therefore reports that no shot file appeared and asks for the tab to be pasted, instead of
-  guessing why compilation failed.
-- A shot file exists as soon as a sequence starts; `images/` and `results/` are written only
-  after execution, which is what `n_executed` counts. BLACS can keep a shot out of its queue
-  (its connection table must be a subset of the lab connection table) or put it back at the head
-  after a device programming timeout, and BLACS Repeat all / Repeat last re-runs completed shots
-  without creating new files; none of that is visible to the plugin.
-- Completion is detected from the run folder on the filesystem (HDF5 count,
-  stable file sizes, and a readable last shot); stock labscript has no
-  run-state query.
-- Cancelling labs_wait only stops waiting: the run keeps going. The plugin exposes no
-  abort tool: a queue that BLACS already holds is stopped by the operator in the BLACS
-  GUI, and compilation abort remains an internal bridge command. A leftover pending run
-  never blocks the next engage.
-- labs_wait reports a diagnosis (complete, no_shots, compile_stalled, compiling,
-  compiled_not_executed, partial). no_shots and compile_stalled come back before the
-  timeout when nothing new appeared for engage.noShotS seconds: runmanager probably
-  aborted the compilation, so read its output. compiled_not_executed means shots were
-  compiled but show no acquisition data yet; BLACS may be paused or not executing the queue.
-- runmanager accepts engage even when its compile step fails (it prints the error only in
-  its output tab), so labs_engage verifies that the run folder and its first shot file
-  appear within engage.verifyS (default 8 s) and refuses with ENGAGE_NOT_STARTED otherwise.
-  A pending submission never blocks the next engage: no shots after engage.staleS is
-  dropped (dropped_stale_pending), anything else is superseded and reported.
-- Shot h5 files exist before they are executed: progress reports n_h5 (files) and
-  n_executed (shots with acquisition data), and completion requires acquisition data.
-- The pending run is stored under the pathMap-mapped folder (the raw runmanager path is kept
-  as remote_run_folder), so labs_wait accepts whichever of the two an agent quotes back.
-- Real runmanager engage does not return a run folder; the bridge captures the
-  output folder before engage and reports it as the run folder. That shot output
-  folder is the NEXT run's folder and does not exist until engage, so labs_data
-  errors (RUN_FOLDER_MISSING) instead of reporting h5: 0 for a path that is not there.
-- The panel is snapshotted before every write; labs_restore restores only the keys the
-  write touched (full=true restores the whole panel), so unrelated concurrent edits survive.
-- Actions are logged to events.jsonl next to the snapshots.
+- Real hardware: engage and protocol run ask DSH for one-shot confirmation when the backend is
+  `labscript`; panel writes do not. This is not a safety interlock.
+- Only one controller should use a given runmanager at a time. Do not run DSH and the MCP server (or
+  another labscript client) against the same panel simultaneously; there is no cross-process lock.
+- `hard_limits` and `run_limits.maxTotalShots` are advisory numeric guards, not interlocks.
+- `n_shots` on the panel is authoritative; reported scan axes are a heuristic, because runmanager
+  does not expand tuples and an expansion setting of `none` can make an array a non-axis.
+- Compilation errors are visible only in runmanager's output tab, which the tools cannot read. They
+  report that no shot file appeared and ask for the tab to be pasted.
+- Cancelling `labs_wait` stops waiting only; the run continues. There is no abort tool; stopping a
+  BLACS queue is operator work in the BLACS GUI.
+- `labs_analysis` never writes the shot HDF5 files (lyse is forced to `no_write`) and is a separate
+  bridge call; its failure never changes a completed run's verdict.
+- The full, itemised list of boundaries (completion detection, BLACS queue behaviour, comment-tailed
+  panel values, pending-run semantics, path mapping, multi-run merging and MCP limits) is maintained
+  in the companion
+  [labscript-mcp README](https://github.com/yc-alphi/labscript-mcp#boundaries).
 
 ---
 

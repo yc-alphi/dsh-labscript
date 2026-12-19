@@ -61,8 +61,8 @@ function answer(cmd, args) {
     if (shotLimit !== undefined) res.max_total_shots = shotLimit
     if (setEcho) {
       res.unchanged = ['amplitude']
-      res.axes = { dummy_iterator: 3, duration_Raman_pulse_1_us: 19 }
-      res.unaffected_axes = { duration_Raman_transfer_to_F2_us: 18 }
+      res.axes = { dummy_iterator: 3, duration_scan_1_us: 19 }
+      res.unaffected_axes = { duration_scan_2_us: 18 }
     }
     return res
   }
@@ -89,7 +89,7 @@ function answer(cmd, args) {
       lines: 120,
       n_globals: 30,
       counts: { gates: 8, running: 3, skipped: 4, maybe: 1 },
-      stranded: [{ name: 'do_Ryd_420_light_shift_cali', reason: 'parent do_light_shift_calibration is false (line 42)' }],
+      stranded: [{ name: 'do_scan_calibrate', reason: 'parent do_scan_calibration is false (line 42)' }],
       undecided: [{ name: 'do_probe' }],
     }
   }

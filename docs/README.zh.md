@@ -1,89 +1,83 @@
-# dsh-labscript（中文说明）
+# dsh-labscript（中文说明，0.4.0）
 
-在 DeepSeek Harness（DSH）里控制 labscript-suite 实验。只用 stock 接口：
-runmanager remote（面板 globals、n_shots、engage、run_shots、
-error_in_globals）+ shot HDF5。不需要改 BLACS/lyse；实验室私有的分析、协议、
-hard limits 全部通过配置接入。
+在 DeepSeek Harness（DSH）里控制 labscript-suite 实验。0.4.0 起这个仓库只保留 DSH 适配层：
+10 个 `labs_*` 工具、`labscript` runtime skill、DSH 的 allowed-once 审批接入，以及
+`/dsh-labscript/api` 配置/诊断路由。工具实现、Python bridge、协议执行、lyse 多枪分析、mock
+后端、MCP stdio server 都在伴随仓库 `labscript-mcp`。
 
-## 工具（9 个）
+## 两个仓库
+
+- `dsh-labscript`：DSH 插件（本仓库）；依赖 `labscript-mcp`。
+- `labscript-mcp`：host 无关核心 + Python + MCP server；版本 0.4.0。
+
+## 安装
+
+在 DSH profile 中添加 `"dsh-labscript": "^0.4.0"`（并在 `dsh.profile.bundles` 里加入
+`"dsh-labscript"`），执行 `pnpm install` 并重启 DSH。`labscript-mcp@^0.4.0` 会作为依赖自动
+安装。完整步骤见 [INSTALL.zh.md](INSTALL.zh.md)。
+
+## 工具（10 个）
+
+工具描述和行为在 `labscript-mcp` 仓库中维护，这里只列名称：
 
 | 工具 | 作用 |
 |---|---|
-| labs_doctor | 只读诊断：python、numpy/h5py、labscript/runmanager、路径、审批、版本 |
-| labs_status | 读面板：labscript、globals、n_shots、error_in_globals、run_shots、pending 进度 |
-| labs_set | 写面板（标量 / raw 表达式 / reps 可一次混用），写前全量快照；写后报等值键、残留轴和本次没碰到的轴；不运行 |
-| labs_engage | 提交当前面板，立即返回 n_shots_at_submit 与 expected_n_shots；n_shots 超过 run_limits.maxTotalShots 时拒绝 |
-| labs_wait | 等待 pending run（可超时）；若是协议则收尾：postprocess → finish 写回 → restore |
-| labs_data | 读 run 目录 HDF5：首发 globals、executed/h5 计数、真实扩展结构（outer/zip 轴）、按扫描轴的逐发表格 |
-| labs_branch | 只读分支可达性：按面板（或某个 run 自己的脚本副本）求值 labscript 的 `if doXX:`，列出会跑/不跑的分支，以及“值为 true 却没被走到”的开关及其父门；只解析、不执行 |
-| labs_protocol | list / show / run YAML 固定操作协议 |
-| labs_restore | 用最近一次写前快照恢复面板（默认只恢复该次写过的键） |
+| `labs_doctor` | 只读诊断：python、依赖、路径、版本、审批状态 |
+| `labs_status` | 读面板、shots、pending 进度、快照目录 |
+| `labs_set` | 写面板 globals；写前快照，写后读回 |
+| `labs_engage` | 提交当前面板；真机需 allowed-once 审批 |
+| `labs_wait` | 等 run 完成；协议则收尾并执行声明的 analysis |
+| `labs_data` | 读 run HDF5、scan 表、扩展结构 |
+| `labs_analysis` | 重托管 lyse 多枪分析脚本，写自己的产物/日志 |
+| `labs_branch` | 只读检查 labscript 分支可达性 |
+| `labs_protocol` | list / show / run YAML 固定操作协议 |
+| `labs_restore` | 用写前快照恢复面板 |
 
-配套 runtime skill（labscript）：先看现场、稳定流程优先用协议、提交后可以结束回合、
-同一时间只跑一个、不猜面板状态；新装或报配置错误时先跑 labs_doctor。
+`labscript` skill 提供操作顺序和停止规则：先读现场、稳定流程优先协议、提交后可以结束回合、
+不猜面板状态、不编造缺失数字。
 
-## 安装与配置
+## 配置
 
-- 要求：DSH >= 0.2、Node ^22.19/24；Python >= 3.9。mock 模式只要 numpy+h5py；
-  真机用 labscript-suite 环境。详见 docs/INSTALL.zh.md。
-- 默认 backend 是 mock-labscript；真机必须显式配置 backend: labscript。
-- runmanager 的 host/port/timeout 可以不填：不填就读 labscript 的 labconfig
-  （`[servers]/[ports] runmanager`，端口默认 42523；`[timeouts] communication_timeout`,
-  默认 60 s），和 runmanager 自己的客户端一致；填了就以配置为准。插件页留空即走 labconfig。
-- 安装后在 DSH 插件页填 backend、python、runmanager host/port、protocolsDir；
-  其余高级配置（scriptsFile、hard limits、postprocess、approval、pathMap、
-  engage 的超时/早退参数）写在 profile 的 cordis.patch.yml。
+DSH profile 的 `cordis.patch.yml` 里配置，键与 `labscript-mcp` 完全相同：
 
-## 协议 YAML
+    - id: dsh-labscript
+      name: dsh-labscript
+      config:
+        backend: mock-labscript        # 真机显式写 labscript
+        python: /path/to/python3
+        protocolsDir: /path/to/protocols
+        # runmanager: { host: 127.0.0.1, port: 42523 }   # 不写就读取 labconfig
+        pathMap:
+          - { remotePrefix: "Z:/data", localPrefix: "/mnt/data" }
+        postprocess:
+          entry: my_analysis.analyze:analyze
+          pythonPaths: [/path/to/my_analysis]
+        analysis:
+          enabled: true
+          scriptDirs: [/path/to/lyse_multishot_scripts]
+          logRoot: /path/to/analysis_logs
+          timeoutS: 180
 
-    name: demo_scan
-    labscript: /path/to/sequence.py     # 或 joint_script: 登记名
-    set: { do_acquire: true, amplitude: 0.5 }
-    scan: { duration_test_us: np.linspace(0, 8.0, 5) }   # 表达式/数字/列表
-    reps: 2
-    postprocess: demo.peaks              # 全局配置一次，协议里只写名字
-    finish:
-      restore: true
-      panel:  { duration_test_us: fit.center }
-      history: { demo.peaks.center_us: fit.center }
+完整键、协议 YAML、analysis 与后处理说明、所有边界在 `labscript-mcp` 仓库的 README 和
+`docs/ENGAGE.md` 中。
 
-labs_protocol show 在跑之前打印写回计划：postprocess 标签与解析后的 entry、
-finish 的 panel/history 目标与 restore 开关。
+## DSH 专属行为
 
-postprocess 是后处理：跑完后调用配置的 Python 函数（entry + pythonPaths），
-返回 dict 供 finish 写回。旧协议里的 analysis: 字段当作 postprocess 别名。
-函数按 `analyze(run_folder, scan_global, reps, name)` 调用；签名接受时还会传
-`scan_globals=[...]`（全部扫描轴、按顺序），二维扫描因此能拿到第二轴。finish 解析到
-缺失或非数字的值不再静默丢弃，会在 labs_wait 输出里以 `finish skipped` 列出。
+- 真机 `labs_engage` / `labs_protocol run` 通过 DSH 审批服务请求 `allowed-once`；拒绝或没有
+  审批服务时安全失败。面板写入不弹审批。审批不是硬件联锁。
+- 网页配置页编辑 `backend`、`python`、`runmanager`、`protocolsDir`；其余高级键留在 profile。
+- 运行状态默认 `$DSH_HOME/labscript-state.json`；快照和 mock 状态保持
+  `~/.dsh-labscript/` 默认值。
+- 同一 runmanager 同时只挂一个控制端。MCP server 在 `labscript-mcp` 包中，不要和 DSH 插件
+  同时连同一个面板；没有跨进程锁。
+- `hard_limits` / `run_limits.maxTotalShots` 是数值守卫，不是安全联锁。
+- 编译错误只出现在 runmanager 的 output tab，工具读不到；没有 abort 工具，停 BLACS 队列属于
+  操作员在 BLACS GUI 的工作。
 
-## 边界
+## 开发与测试
 
-- 真机 engage / protocol run 会请求 DSH 审批（一次），面板写入不请求；
-  插件不是硬件联锁。
-- 没有 labs_abort 工具：编译 abort 只作为 bridge 内部命令保留。abort 只停编译/提交新的
-  shot；已进 BLACS 队列或正在跑的 shot 不会被停，要停在 BLACS 界面上由操作员做。
-- 完成判定基于 HDF5 数量、大小稳定和最后一发可读。shot 的 h5 文件在编译阶段就写了出来，
-  所以 labs_status 分别报 h5（文件数）和 executed（真正采到数据的枪数），完成要求最后一发
-  有采集数据；BLACS paused 会报 compiled_not_executed 诊断。
-- 编译 abort 时 labs_wait 不再等满 timeout：距今没有任何新 shot 超过 engage.noShotS
-  （默认 25 s）就返回 no_shots / compile_stalled 诊断，去 runmanager 看编译错误；如果只是
-  编译慢，再调一次 labs_wait 继续等。
-- 遗留 pending 不再挡提交：一条一枪都没产生的提交超过 engage.staleS（默认 180 s）会被下一次
-  labs_engage 丢弃并报 dropped_stale_pending；其他未完成的会被顶替并报 superseded_pending
-  （附枪数与年龄）。
-- engage 会校验 run 目录：engage.verifyS（默认 8 s）内没有出现 shot 文件就报
-  ENGAGE_NOT_STARTED（runmanager 的编译错误只出现在它的 output tab，插件读不到）。
-- 配了 pathMap 时 pending 记录映射后的目录（原始路径保留为 remote_run_folder），所以
-  labs_wait 传映射后目录或原始目录都能对上，不会再说"run folder does not exist"。
-- **shot 数以面板 `n_shots` 为准**。工具报的 scan axes / n_shots_from_arrays 只是猜测：
-  runmanager 会把 list/array 展开成轴，但 **tuple 不展开**，而且 expansion 被设成 `none` 时
-  数组就不再是轴——这两件事从 remote 接口都看不到。两个数字不一致时按 `n_shots` 报，并说明差别。
-- `labs_status` 会显示 `shuffle`。shuffle 打开时 shot 顺序不等于轴顺序，每发参数要从该发 h5 的
-  globals 读，不要按序号推。
-- 编译报错只出现在 runmanager 的 output tab：编译器子进程把回溯写到自己的 stderr，runmanager
-  把它转到这个 Qt 界面上（内存里，不落盘），`runmanager.remote` 没有任何读取接口。所以插件只能报
-  "n 秒内没有出现 shot 文件"，并请操作员贴 output tab，不猜原因。
-- shot 文件在 sequence 开始时就写出来了；`images/`、`results/` 是执行后才写，`n_executed`
-  数的就是这个。BLACS 可能因为连接表不是实验室连接表的子集而拒收、或设备编程超时把 shot 放回队首，
-  BLACS 的 Repeat all / Repeat last 会把跑完的 shot 重跑而不新增文件——这些插件都看不到。
+    npm install
+    npm test        # 8 个测试：client bundle + DSH 适配层集成
 
+测试使用 JavaScript 假 bridge，不需要 Python。覆盖 10 工具挂载、skill 注册、allowed-once
+审批（通过/拒绝/缺失审批服务）、`/dsh-labscript/api` 路由和 DSH 默认目录。

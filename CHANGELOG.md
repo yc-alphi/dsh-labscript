@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 (2026-12-19)
+
+- **Package split.** The host-agnostic core, Python bridge, YAML protocol runner, lyse multishot
+  analysis, mock backend, MCP stdio server, protocol examples and their tests moved to the
+  companion `labscript-mcp` package (0.4.0). This repository is the DeepSeek Harness adapter only.
+- **Core 0.4.0 features.** `labs_analysis`, protocol `analysis:` blocks, multi-run data and
+  analysis, whole-batch wait diagnosis and comment-tail-safe restore arrive through the
+  dependency; the [labscript-mcp changelog](https://github.com/yc-alphi/labscript-mcp/blob/main/CHANGELOG.md)
+  has the detail.
+- `lib/index.js` imports `createRuntime`, `createToolDefs`, `WORKFLOW_INSTRUCTIONS`,
+  `writeUiConfig` and `LabError` from `labscript-mcp`. DSH still supplies the one-shot approval
+  service; `labs_engage` and `labs_protocol run` require `allowed-once` and fail closed when
+  approval is unavailable.
+- DSH's historical defaults are preserved: runtime state under `DSH_HOME` (`~/.dsh`), panel
+  snapshots and mock state under `~/.dsh-labscript`. The core package's own default state base is
+  `~/.labscript-mcp`.
+- The ten tools (including `labs_analysis`), the runtime skill, the `/dsh-labscript/api`
+  config/doctor routes and the browser configuration page remain available through the adapter.
+- Depends on `labscript-mcp: ^0.4.0`, installed from npm as a normal runtime dependency.
+- Tests: 8 DSH tests (client bundle plus adapter integration with a fake bridge); core and Python
+  tests live in `labscript-mcp` (74 Node, 65 Python, 21 branch-analyzer tests).
+
 ## 0.3.9
 
 Repository maintenance; no behaviour change. The GitHub account was renamed from `ycAlphi`
@@ -17,7 +39,7 @@ the new URLs. The old ones still redirect, so nothing breaks for existing links.
 
 ## 0.3.7
 
-Field round from the Rb_Rydberg_Lab deployment (2026-11-18), where the plugin is driven
+Field round from a laboratory deployment (2026-11-18), where the plugin is driven
 against a live runmanager and BLACS every day. Three behaviours changed; the rest is
 reporting.
 
@@ -42,7 +64,7 @@ reporting.
   belongs to the operator in the BLACS GUI; the bridge keeps the `abort` command for
   scripts and internal use. Hints that offered `labs_abort` now point at `labs_wait` with
   an explicit `run_folder`.
-- **`labs_branch`: read-only branch reachability.** Vendors the lab's
+- **`labs_branch`: read-only branch reachability.** Vendors the
   `tools/active_path.py` analyzer (three-valued evaluation; function bodies, loops and
   `exec` are MAYBE) and exposes it through a new `branch` bridge command. Panel mode uses
   the loaded script and the current panel globals; run mode (`run_folder=`) uses that

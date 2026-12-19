@@ -25,7 +25,7 @@ jobs:
             echo "tag does not match package.json version" >&2
             exit 1
           fi
-      - run: npm install
+      - run: npm ci
       - run: npm test
       - name: Check whether this version is already on npm
         run: |
